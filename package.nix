@@ -161,9 +161,10 @@ stdenv.mkDerivation (finalAttrs: {
 
     # Drop the musl builds of the prebuilt native modules. The glibc builds
     # stay in place and are the ones used on NixOS; the musl builds would
-    # otherwise make autoPatchelfHook look for musl libc.
-    rm -rf "$appdir/resources/app.asar.unpacked/node_modules/@koromix/koffi-linux-x64/musl_x64"
-    rm -rf "$appdir/resources/app.asar.unpacked/node_modules/@deepseek-ai/node-addon-system-linux-x64/bin/musl"
+    # otherwise make autoPatchelfHook look for musl libc. The package names
+    # are architecture-specific (linux-x64/musl_x64 vs linux-arm64/musl_arm64).
+    rm -rf "$appdir"/resources/app.asar.unpacked/node_modules/@koromix/koffi-linux-*/musl_*
+    rm -rf "$appdir"/resources/app.asar.unpacked/node_modules/@deepseek-ai/node-addon-system-linux-*/bin/musl
 
     # Desktop integration from the upstream package.
     install -d "$out/share/applications" "$out/share/icons"

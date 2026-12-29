@@ -54,6 +54,18 @@ jobs:
       - name: Smoke test (--version)
         run: |
           set -euo pipefail
-          output=$(./result/bin/dsh-desktop-next --version)
+          # GitHub-hosted Ubuntu runners restrict unprivileged user namespaces,
+          # so the Chromium sandbox cannot start there. --no-sandbox is used
+          # for this headless probe only; the packaged application itself is
+          # not modified.
+          set +e
+          output=$(./result/bin/dsh-desktop-next --no-sandbox --version 2>&1)
+          code=$?
+          set -e
           echo "$output"
+          if [[ $code -ne 0 ]]; then
+            short=$(printf '%s' "$output" | tr '\n' ' ' | cut -c1-1000)
+            echo "::error::DSH Desktop --version probe failed with exit code ${code}: ${short}"
+            exit "$code"
+          fi
           grep -qF "$(jq -r '.version' sources.json)" <<<"$output"

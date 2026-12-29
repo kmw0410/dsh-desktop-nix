@@ -148,6 +148,10 @@ repository settings (and keep read/write permissions enabled, or rely on the per
 `nix build` on pushes to `main`, on pull requests, and on demand, with a matrix of
 `x86_64-linux` and `aarch64-linux` on native GitHub-hosted runners.
 
+After building, the workflow verifies the installed desktop entry and icons and runs a headless
+`--version` probe. The probe passes `--no-sandbox` because GitHub-hosted Ubuntu runners restrict
+unprivileged user namespaces, which prevents the Chromium sandbox from starting.
+
 ## Development
 
 ```bash
