@@ -1,0 +1,59 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: nix flake check
+        run: nix flake check --print-build-logs
+
+      - name: nix build
+        run: nix build --print-build-logs
+
+      - name: Verify package output
+        run: |
+          set -euo pipefail
+          test -x result/bin/dsh-desktop-next
+          test -f result/share/applications/dsh-desktop-next.desktop
+          test -f result/share/icons/hicolor/256x256/apps/dsh-desktop-next.png
+          grep -q "^Exec=.*/bin/dsh-desktop-next" result/share/applications/dsh-desktop-next.desktop
+
+      - name: Smoke test (--version)
+        run: |
+          set -euo pipefail
+          output=$(./result/bin/dsh-desktop-next --version)
+          echo "$output"
+          grep -qF "$(jq -r '.version' sources.json)" <<<"$output"

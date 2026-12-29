@@ -1,0 +1,198 @@
+name: Update upstream release
+
+on:
+  schedule:
+    # Check for a new upstream stable release every 6 hours.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-upstream-release
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: update sources.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Detect latest stable upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          release=$(gh api repos/anywhere-labs/dsh-desktop/releases/latest)
+          tag=$(jq -r '.tag_name' <<<"$release")
+          version=${tag#v}
+          html_url=$(jq -r '.html_url' <<<"$release")
+          current=$(jq -r '.version' sources.json)
+
+          if [[ -z "$version" || "$version" == "$tag" ]]; then
+            echo "::error::Upstream tag '$tag' is not in the expected v-prefixed form." >&2
+            exit 1
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "html_url=$html_url"
+            echo "current=$current"
+            if [[ "$version" == "$current" ]]; then
+              echo "update=false"
+            else
+              echo "update=true"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+          if [[ "$version" == "$current" ]]; then
+            echo "Already packaging $current; nothing to do."
+          else
+            echo "New upstream release: $current -> $version ($html_url)"
+          fi
+
+      - name: Resolve Linux artifacts and Nix hashes
+        if: steps.upstream.outputs.update == 'true'
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          release=$(gh api "repos/anywhere-labs/dsh-desktop/releases/tags/${TAG}")
+
+          select_asset() {
+            jq -r --arg pattern "$1" '.assets[].name | select(test($pattern))' <<<"$release" | head -n 1
+          }
+
+          x64_asset=$(select_asset '-(amd64|x86_64)\.deb$')
+          arm64_asset=$(select_asset '-(arm64|aarch64)\.deb$')
+
+          if [[ -z "$x64_asset" || -z "$arm64_asset" ]]; then
+            echo "::error::Release ${TAG} does not provide Linux .deb assets for both x86_64 and aarch64." >&2
+            exit 1
+          fi
+
+          prefetch() {
+            local asset="$1" url
+            url=$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .browser_download_url' <<<"$release")
+            if [[ -z "$url" || "$url" == "null" ]]; then
+              echo "::error::Could not find a download URL for ${asset}" >&2
+              exit 1
+            fi
+            # Downloads the artifact, returns its SRI hash, and leaves it in the
+            # Nix store so the following nix build does not download it again.
+            nix store prefetch-file --json --hash-type sha256 "$url" | jq -r '.hash'
+          }
+
+          x64_hash=$(prefetch "$x64_asset")
+          arm64_hash=$(prefetch "$arm64_asset")
+
+          echo "x86_64-linux: ${x64_asset} (${x64_hash})"
+          echo "aarch64-linux: ${arm64_asset} (${arm64_hash})"
+
+          {
+            echo "x64_asset=$x64_asset"
+            echo "x64_hash=$x64_hash"
+            echo "arm64_asset=$arm64_asset"
+            echo "arm64_hash=$arm64_hash"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Update sources.json
+        if: steps.upstream.outputs.update == 'true'
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
+          X64_ASSET: ${{ steps.assets.outputs.x64_asset }}
+          X64_HASH: ${{ steps.assets.outputs.x64_hash }}
+          ARM64_ASSET: ${{ steps.assets.outputs.arm64_asset }}
+          ARM64_HASH: ${{ steps.assets.outputs.arm64_hash }}
+        run: |
+          set -euo pipefail
+          jq \
+            --arg version "$VERSION" \
+            --arg x64Asset "$X64_ASSET" \
+            --arg x64Hash "$X64_HASH" \
+            --arg arm64Asset "$ARM64_ASSET" \
+            --arg arm64Hash "$ARM64_HASH" \
+            '.version = $version
+             | .assets["x86_64-linux"] = { name: $x64Asset, hash: $x64Hash }
+             | .assets["aarch64-linux"] = { name: $arm64Asset, hash: $arm64Hash }' \
+            sources.json > sources.json.tmp
+          mv sources.json.tmp sources.json
+          cat sources.json
+
+      - name: Validate the updated package
+        if: steps.upstream.outputs.update == 'true'
+        run: |
+          set -euo pipefail
+          nix flake check --all-systems --no-build --print-build-logs
+          nix build --print-build-logs --no-link
+          nix flake check --print-build-logs
+
+      - name: Prepare pull request body
+        if: steps.upstream.outputs.update == 'true'
+        env:
+          OLD_VERSION: ${{ steps.upstream.outputs.current }}
+          NEW_VERSION: ${{ steps.upstream.outputs.version }}
+          RELEASE_URL: ${{ steps.upstream.outputs.html_url }}
+          TAG: ${{ steps.upstream.outputs.tag }}
+          X64_ASSET: ${{ steps.assets.outputs.x64_asset }}
+          X64_HASH: ${{ steps.assets.outputs.x64_hash }}
+          ARM64_ASSET: ${{ steps.assets.outputs.arm64_asset }}
+          ARM64_HASH: ${{ steps.assets.outputs.arm64_hash }}
+        run: |
+          set -euo pipefail
+          mkdir -p .pr
+          cat > .pr/body.md <<EOF
+          ## Upstream release
+
+          - Upstream release: ${RELEASE_URL}
+          - Tag: \`${TAG}\`
+          - Previous version: \`${OLD_VERSION}\`
+          - New version: \`${NEW_VERSION}\`
+
+          ## Changed artifacts
+
+          | System | Asset | SHA-256 (SRI) |
+          | --- | --- | --- |
+          | \`x86_64-linux\` | \`${X64_ASSET}\` | \`${X64_HASH}\` |
+          | \`aarch64-linux\` | \`${ARM64_ASSET}\` | \`${ARM64_HASH}\` |
+
+          ## Verification
+
+          - \`nix flake check --all-systems --no-build\`: passed
+          - \`nix build\` (x86_64-linux): passed
+          - \`nix flake check\` (x86_64-linux): passed
+          - \`aarch64-linux\` artifact hash verified with \`nix store prefetch-file\`
+
+          This pull request was created automatically by \`.github/workflows/update.yml\`.
+          EOF
+          cat .pr/body.md
+
+      - name: Create pull request
+        if: steps.upstream.outputs.update == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ github.token }}
+          base: main
+          branch: update/upstream-${{ steps.upstream.outputs.version }}
+          delete-branch: true
+          add-paths: sources.json
+          commit-message: "chore: update DSH Desktop to ${{ steps.upstream.outputs.version }}"
+          title: "chore: update DSH Desktop to ${{ steps.upstream.outputs.version }}"
+          body-path: .pr/body.md

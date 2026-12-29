@@ -1,0 +1,13 @@
+{
+  "version": "2.0.29-next",
+  "assets": {
+    "x86_64-linux": {
+      "name": "DSH-NEXT-2.0.29-next-amd64.deb",
+      "hash": "sha256-4g7L/QrA8BjoKoRDzdjB4AZqG0RyvbHHBWbNYIzaGg8="
+    },
+    "aarch64-linux": {
+      "name": "DSH-NEXT-2.0.29-next-arm64.deb",
+      "hash": "sha256-Yxn+3e80loFXaosysETuyAd3NeOzzsvsdvOwYkUUqDk="
+    }
+  }
+}
