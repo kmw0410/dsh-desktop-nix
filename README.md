@@ -134,15 +134,18 @@ The update workflow runs every 6 hours and can be triggered manually:
    `nix store prefetch-file --hash-type sha512`, which also verifies the hash against the `sha512`
    published in the official feed.
 4. Rewrites `sources.json` and runs `nix flake check` and `nix build`.
-5. Opens a pull request (never a direct push to `main`) with the old/new version, the official
-   feed and download URLs, the changed artifact and the build/check result.
+5. Commits the updated `sources.json` and pushes it directly to `main` (never with `--force`),
+   recording the previous/new version, the official feed and artifact URLs, and the hash in the
+   commit message. If `main` has moved in the meantime, the workflow rebases onto it and fails on
+   conflicts instead of overwriting other changes.
 
-The workflow uses only the automatically provided `GITHUB_TOKEN` with the `contents: write` and
-`pull-requests: write` permissions; no extra secrets are required.
+The workflow uses only the automatically provided `GITHUB_TOKEN` with the `contents: write`
+permission; no extra secrets or pull-request permissions are required. If `main` is protected,
+allow the GitHub Actions bot to push to it.
 
-For the workflow to be allowed to open pull requests with that token, enable **Settings → Actions →
-General → Workflow permissions → Allow GitHub Actions to create and approve pull requests** in the
-repository settings.
+Pushes made with `GITHUB_TOKEN` do not trigger another workflow run, so `build.yml` does not run
+for the updater's push; the update workflow itself runs `nix flake check` and `nix build` before
+pushing.
 
 ## Continuous integration
 
