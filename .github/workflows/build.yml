@@ -16,17 +16,9 @@ concurrency:
 
 jobs:
   build:
-    name: build (${{ matrix.system }})
-    runs-on: ${{ matrix.runner }}
+    name: build (x86_64-linux)
+    runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - system: x86_64-linux
-            runner: ubuntu-latest
-          - system: aarch64-linux
-            runner: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -46,26 +38,16 @@ jobs:
       - name: Verify package output
         run: |
           set -euo pipefail
-          test -x result/bin/dsh-desktop-next
-          test -f result/share/applications/dsh-desktop-next.desktop
-          test -f result/share/icons/hicolor/256x256/apps/dsh-desktop-next.png
-          grep -q "^Exec=.*/bin/dsh-desktop-next" result/share/applications/dsh-desktop-next.desktop
+          test -x result/bin/deepseek-harness
+          test -f result/share/applications/deepseek-harness.desktop
+          test -f result/share/icons/hicolor/1024x1024/apps/deepseek-harness.png
+          test -f result/share/licenses/deepseek-harness/LICENSE
+          grep -q "^Name=DeepSeek Harness$" result/share/applications/deepseek-harness.desktop
+          grep -q "^Exec=.*/bin/deepseek-harness %U$" result/share/applications/deepseek-harness.desktop
 
-      - name: Smoke test (--version)
+      - name: Smoke test (Electron runtime)
         run: |
           set -euo pipefail
-          # GitHub-hosted Ubuntu runners restrict unprivileged user namespaces,
-          # so the Chromium sandbox cannot start there. --no-sandbox is used
-          # for this headless probe only; the packaged application itself is
-          # not modified.
-          set +e
-          output=$(./result/bin/dsh-desktop-next --no-sandbox --version 2>&1)
-          code=$?
-          set -e
-          echo "$output"
-          if [[ $code -ne 0 ]]; then
-            short=$(printf '%s' "$output" | tr '\n' ' ' | cut -c1-1000)
-            echo "::error::DSH Desktop --version probe failed with exit code ${code}: ${short}"
-            exit "$code"
-          fi
-          grep -qF "$(jq -r '.version' sources.json)" <<<"$output"
+          electron=$(ELECTRON_RUN_AS_NODE=1 ./result/bin/deepseek-harness -e 'console.log(process.versions.electron)')
+          echo "Electron ${electron}"
+          test -n "$electron"

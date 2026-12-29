@@ -1,22 +1,19 @@
 {
-  description = "Nix package for the official Linux release of DSH Desktop (anywhere-labs/dsh-desktop)";
+  description = "Unofficial Nix package for the official DeepSeek Harness desktop Linux release (deepseek-ai/deepseek-harness)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
     { self, nixpkgs }:
     let
-      systems = [
-        "x86_64-linux"
-        "aarch64-linux"
-      ];
+      systems = [ "x86_64-linux" ];
 
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs { inherit system; }));
     in
     {
       packages = forAllSystems (pkgs: rec {
-        dsh-desktop = pkgs.callPackage ./package.nix { };
-        default = dsh-desktop;
+        deepseek-harness = pkgs.callPackage ./package.nix { };
+        default = deepseek-harness;
       });
 
       apps = forAllSystems (
@@ -29,7 +26,7 @@
             type = "app";
             program = nixpkgs.lib.getExe pkg;
             meta = {
-              description = "DSH Desktop (official Linux release)";
+              description = "DeepSeek Harness desktop (official Linux release)";
             };
           };
         }

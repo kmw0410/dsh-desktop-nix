@@ -1,37 +1,35 @@
-# DSH Desktop Nix flake
+# DeepSeek Harness Nix flake (unofficial)
 
-A Nix flake that packages the official Linux release artifacts of
-[DSH Desktop](https://github.com/anywhere-labs/dsh-desktop)
-([`anywhere-labs/dsh-desktop`](https://github.com/anywhere-labs/dsh-desktop)).
+An unofficial Nix flake that packages the official Linux desktop release of
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 This is a **Nix packaging repository, not a fork** of the upstream project. It does not modify,
-rebuild, or re-implement upstream source code. Every build downloads the official upstream Linux
-release package for the target architecture, patches its ELF dependencies with
+rebuild, or re-implement the application from source. At build time it downloads the official
+Linux AppImage published by DeepSeek, extracts it, patches its ELF dependencies with
 `autoPatchelfHook`, and installs the bundled Electron application together with the upstream
-desktop entry and icons. The upstream release version is the package version.
+desktop entry and icon. At runtime the application is a normal Nix binary: it does not need the
+AppImage runtime, FUSE, or `appimage-run`, and no `.AppImage` file is present in the installed
+package (the AppImage is only a build-time source in the Nix store).
 
 ## Upstream
 
-- Repository: <https://github.com/anywhere-labs/dsh-desktop>
-- Releases: <https://github.com/anywhere-labs/dsh-desktop/releases>
-- License: MIT (see [Relationship with upstream](#relationship-with-upstream))
+- Source: <https://github.com/deepseek-ai/deepseek-harness> (the desktop app lives in `apps/desktop`)
+- Latest official Linux installer: <https://download.deepseek.com/desktop/dsh-latest-linux-x64.AppImage>
+- Versioned official stable artifact: `https://download.deepseek.com/dsh-desk/bin/linux-x64/stable/deepseek-harness-<version>-linux-x86_64.AppImage`
+- Official release metadata used by the updater: <https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml>
+- License: MIT (see [License](#license))
 
-DSH Desktop is an Electron-based desktop client for the DeepSeek Harness. Upstream publishes
-releases from multiple channels (`-next` and `-beta`); the `-beta` releases are marked as
-pre-releases on GitHub. This flake tracks GitHub's latest stable release
-(`GET /repos/anywhere-labs/dsh-desktop/releases/latest`, which excludes pre-releases and drafts),
-so it currently packages the `-next` channel.
+The official desktop AppImage is distributed from DeepSeek's download CDN, not from GitHub
+Releases (the GitHub releases of `deepseek-ai/deepseek-harness` do not contain the desktop
+installers). The official Linux desktop build is published for x86_64 only.
 
 ## Supported systems
 
-| Nix system | Upstream Linux artifact |
+| Nix system | Official artifact |
 | --- | --- |
-| `x86_64-linux` | `DSH-NEXT-<version>-amd64.deb` |
-| `aarch64-linux` | `DSH-NEXT-<version>-arm64.deb` |
+| `x86_64-linux` | `deepseek-harness-<version>-linux-x86_64.AppImage` |
 
-The asset file names are not hard-coded; they are recorded per architecture in
-[`sources.json`](sources.json) by the update workflow, which accepts any upstream channel prefix
-as long as the Linux `.deb` assets keep their `-amd64`/`-arm64` suffixes.
+Only `x86_64-linux` is supported because that is the only official Linux desktop artifact.
 
 ## Usage
 
@@ -41,7 +39,7 @@ as long as the Linux `.deb` assets keep their `-amd64`/`-arm64` suffixes.
 nix run github:kmw0410/dsh-desktop-nix
 ```
 
-Arguments after `--` are passed to the application, for example:
+Arguments after `--` are passed to the application:
 
 ```bash
 nix run github:kmw0410/dsh-desktop-nix -- --no-sandbox
@@ -51,7 +49,7 @@ nix run github:kmw0410/dsh-desktop-nix -- --no-sandbox
 
 ```bash
 nix build github:kmw0410/dsh-desktop-nix
-./result/bin/dsh-desktop-next
+./result/bin/deepseek-harness
 ```
 
 ### Install
@@ -66,16 +64,16 @@ nix profile install github:kmw0410/dsh-desktop-nix
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    dsh-desktop.url = "github:kmw0410/dsh-desktop-nix";
+    deepseek-harness.url = "github:kmw0410/dsh-desktop-nix";
   };
 
-  outputs = { nixpkgs, dsh-desktop, ... }: {
+  outputs = { nixpkgs, deepseek-harness, ... }: {
     nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
         ({ pkgs, ... }: {
           environment.systemPackages = [
-            dsh-desktop.packages.${pkgs.stdenv.hostPlatform.system}.default
+            deepseek-harness.packages.${pkgs.stdenv.hostPlatform.system}.default
           ];
         })
       ];
@@ -86,107 +84,111 @@ nix profile install github:kmw0410/dsh-desktop-nix
 
 The flake exposes:
 
-- `packages.<system>.default` and `packages.<system>.dsh-desktop` — the package
+- `packages.<system>.default` and `packages.<system>.deepseek-harness` — the package
 - `apps.<system>.default` — for `nix run`
 - `checks.<system>.default` — the package, built by `nix flake check`
 
 ### Desktop integration
 
-The upstream desktop entry is installed to
-`$out/share/applications/dsh-desktop-next.desktop` and the upstream hicolor icons to
-`$out/share/icons/hicolor/`. The entry is registered as **DSH NEXT** and launches
-`$out/bin/dsh-desktop-next`. The `x-scheme-handler/dsh` MIME type from the upstream entry is
-preserved.
-
-The executable name is `dsh-desktop-next` (the upstream `executableName`), while the Nix package
-attribute is `dsh-desktop`.
+The official desktop entry is installed to `$out/share/applications/deepseek-harness.desktop`
+(only the `Exec=` line is changed to point at `$out/bin/deepseek-harness`). The icon is installed
+to `$out/share/icons/hicolor/1024x1024/apps/deepseek-harness.png` and the entry is displayed as
+**DeepSeek Harness**. The `x-scheme-handler/dsh` MIME type is preserved. The executable is
+`deepseek-harness`.
 
 ### Runtime notes
 
-- The upstream artifact already contains the Electron runtime, Chromium, and a bundled
-  Node/Python/pnpm runtime. This package keeps them as-is; it does not replace Electron with
-  nixpkgs' Electron, and it does not rebuild the application from source.
+- The package bundles the official Electron/Chromium runtime and the bundled Node, Python and
+  pnpm runtime exactly as shipped upstream. It does not replace them with nixpkgs versions.
+- The wrapper reproduces the upstream AppRun environment (bundled `usr/lib` in
+  `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`, `PATH`). It clears inherited AppImage variables
+  (`APPIMAGE`, `APPDIR`, `APPIMAGE_EXTRACT_AND_RUN`, `TARGET_APPIMAGE`) so the application runs
+  as a normal installation instead of managing an AppImage launcher. It uses the same
+  user-namespace probe as the upstream AppRun: if `unshare -Ur true` fails, `--no-sandbox` is
+  added automatically (unless `ELECTRON_RUN_AS_NODE` is set).
 - Native dependencies are resolved from nixpkgs with `autoPatchelfHook`. The musl variants of the
-  bundled native modules are removed because Nix (and NixOS) is glibc-based.
-- `chrome-sandbox` cannot be setuid in the Nix store. On NixOS, Electron uses the
-  user-namespace sandbox. If unprivileged user namespaces are restricted on your system
-  (for example by AppArmor on Ubuntu 24.04), pass `--no-sandbox` to the application.
-- `meta.sourceProvenance` is `binaryNativeCode`, because the package uses the upstream binary
+  bundled native modules are removed because Nix is glibc-based.
+- The application's built-in updater only applies to AppImage installs and is inactive in this
+  package; update the flake input (for example `nix flake update deepseek-harness`) to move to a
+  new upstream version.
+- `meta.sourceProvenance` is `binaryNativeCode`, because the package uses the official binary
   release instead of building from source.
+- The upstream MIT license is installed to `$out/share/licenses/deepseek-harness/LICENSE`. The
+  AppImage's own license files (`LICENSE.electron.txt`, `LICENSES.chromium.html`, and the bundled
+  runtime licenses) are kept in place.
 
 ## Automatic updates
 
 [`sources.json`](sources.json) is the single source of truth for the upstream version and for the
-per-architecture asset name and Nix hash. `package.nix` reads it, and
+asset name, URL and hash. `package.nix` reads it and
 [`.github/workflows/update.yml`](.github/workflows/update.yml) updates it.
 
-The update workflow runs on a schedule (every 6 hours) and can be triggered manually:
+The update workflow runs every 6 hours and can be triggered manually:
 
-1. Queries `GET /repos/anywhere-labs/dsh-desktop/releases/latest` through the GitHub API
-   (no HTML scraping).
-2. Derives the version from the release tag (leading `v` removed) and compares it with
-   `sources.json`. If the version is unchanged, the workflow exits successfully without
-   changing anything.
-3. Selects the Linux `.deb` assets for `amd64`/`x86_64` and `arm64`/`aarch64`.
-4. Downloads the artifacts with `nix store prefetch-file` to obtain the SRI hashes and seeds the
-   Nix store, then rewrites `sources.json`.
-5. Runs `nix build` and `nix flake check` to validate the updated package.
-6. Opens a pull request (never a direct push to `main`) containing the previous version, the new
-   version, the upstream release link, the changed artifacts, and the build/check result.
+1. Fetches the official release metadata
+   `https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml` (no HTML scraping
+   and no dependency on GitHub release assets).
+2. Compares the feed version with `sources.json`. If it is unchanged, the workflow exits
+   successfully without changing anything.
+3. Validates the download URL and downloads the x86_64 AppImage with
+   `nix store prefetch-file --hash-type sha512`, which also verifies the hash against the `sha512`
+   published in the official feed.
+4. Rewrites `sources.json` and runs `nix flake check` and `nix build`.
+5. Opens a pull request (never a direct push to `main`) with the old/new version, the official
+   feed and download URLs, the changed artifact and the build/check result.
 
 The workflow uses only the automatically provided `GITHUB_TOKEN` with the `contents: write` and
 `pull-requests: write` permissions; no extra secrets are required.
 
 For the workflow to be allowed to open pull requests with that token, enable **Settings → Actions →
 General → Workflow permissions → Allow GitHub Actions to create and approve pull requests** in the
-repository settings (and keep read/write permissions enabled, or rely on the per-workflow
-`permissions` block).
+repository settings.
 
 ## Continuous integration
 
 [`.github/workflows/build.yml`](.github/workflows/build.yml) runs `nix flake check` and
-`nix build` on pushes to `main`, on pull requests, and on demand, with a matrix of
-`x86_64-linux` and `aarch64-linux` on native GitHub-hosted runners.
-
-After building, the workflow verifies the installed desktop entry and icons and runs a headless
-`--version` probe. The probe passes `--no-sandbox` because GitHub-hosted Ubuntu runners restrict
-unprivileged user namespaces, which prevents the Chromium sandbox from starting.
+`nix build` on pushes to `main`, on pull requests, and on demand. It verifies the installed
+binary, desktop entry, icon and license, and runs a headless Electron runtime smoke test.
 
 ## Development
 
 ```bash
 nix flake check
 nix build
-./result/bin/dsh-desktop-next --version
+./result/bin/deepseek-harness
 ```
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
-| `flake.nix` | Flake outputs (`packages`, `apps`, `checks`) for `x86_64-linux` and `aarch64-linux` |
-| `package.nix` | Nix package that unpacks the upstream `.deb`, patches ELF dependencies, and installs the app, desktop entry and icons |
-| `sources.json` | Upstream version and per-architecture asset name and hash (single source of truth) |
+| `flake.nix` | Flake outputs (`packages`, `apps`, `checks`) for `x86_64-linux` |
+| `package.nix` | Extracts the official AppImage, patches ELF dependencies, installs the app, desktop entry, icon and license |
+| `sources.json` | Upstream version and asset name, URL and hash (single source of truth) |
+| `LICENSE.upstream` | Upstream MIT license installed with the package |
 | `flake.lock` | Pinned nixpkgs revision |
 | `.github/workflows/build.yml` | Build and check CI |
 | `.github/workflows/update.yml` | Automatic upstream release updater |
 
 ## Versioning
 
-The package version is the upstream release version without the leading `v` (for example, tag
-`v2.0.29-next` becomes version `2.0.29-next`). The release tag is reconstructed as
-`v${version}` when building the asset URL.
+The package version is the version published in the official release feed (for example
+`0.4.0-rc.1`). The artifact URL and hash are taken from the same feed metadata.
 
 ## License
 
-- The packaging code in this repository is licensed under the MIT License; see [`LICENSE`](LICENSE).
-- DSH Desktop is published by Anywhere Labs under the MIT License. The bundled Electron, Chromium,
-  Node.js, Python and other third-party components keep their own licenses, which are shipped
-  inside the upstream artifact (for example `LICENSE.electron.txt` and `LICENSES.chromium.html`).
+- DeepSeek Harness is published by DeepSeek under the MIT License (`Copyright (c) 2026 DeepSeek`).
+  The upstream license text is installed with the package at
+  `$out/share/licenses/deepseek-harness/LICENSE`.
+- The bundled Electron, Chromium, Node.js, Python and other third-party components keep their own
+  licenses, which are shipped inside the AppImage (for example `LICENSE.electron.txt` and
+  `LICENSES.chromium.html`) and are preserved by this package.
+- The Nix packaging code in this repository is licensed under the MIT License; see [`LICENSE`](LICENSE).
 
 ## Relationship with upstream
 
-This repository is an independent packaging project. It is not affiliated with, sponsored by, or
-endorsed by Anywhere Labs, and it is not a fork of `anywhere-labs/dsh-desktop`. Issues about the
-Nix packaging belong in this repository; issues about the application itself belong to the
-upstream project.
+This repository is an independent, unofficial packaging project. It is not affiliated with,
+sponsored by, or endorsed by DeepSeek, and it is not a fork of `deepseek-ai/deepseek-harness`.
+The DeepSeek Harness name, application icon and desktop entry are used because they are part of
+the official application being packaged. Issues about the Nix packaging belong in this repository;
+issues about the application itself belong to the upstream project.

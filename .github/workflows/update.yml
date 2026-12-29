@@ -2,7 +2,7 @@ name: Update upstream release
 
 on:
   schedule:
-    # Check for a new upstream stable release every 6 hours.
+    # Check the official release feed every 6 hours.
     - cron: "17 */6 * * *"
   workflow_dispatch:
 
@@ -19,6 +19,9 @@ jobs:
     name: update sources.json
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      FEED_URL: https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml
+      UPSTREAM_REPO: https://github.com/deepseek-ai/deepseek-harness
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -29,28 +32,44 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Detect latest stable upstream release
+      - name: Detect latest official Linux release
         id: upstream
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
-          release=$(gh api repos/anywhere-labs/dsh-desktop/releases/latest)
-          tag=$(jq -r '.tag_name' <<<"$release")
-          version=${tag#v}
-          html_url=$(jq -r '.html_url' <<<"$release")
+          curl --fail --silent --show-error --location "$FEED_URL" --output feed.yml
+          # The official electron-updater channel metadata is YAML. Parse it with
+          # yq from the flake's own nixpkgs input.
+          nix run --inputs-from . nixpkgs#yq-go -- -o=json feed.yml > feed.json
+
+          version=$(jq -r '.version' feed.json)
+          url=$(jq -r '.files[0].url' feed.json)
+          sha512=$(jq -r '.files[0].sha512' feed.json)
+          size=$(jq -r '.files[0].size' feed.json)
           current=$(jq -r '.version' sources.json)
 
-          if [[ -z "$version" || "$version" == "$tag" ]]; then
-            echo "::error::Upstream tag '$tag' is not in the expected v-prefixed form." >&2
+          if [[ -z "$version" || "$version" == "null" ]]; then
+            echo "::error::The official feed does not contain a version." >&2
+            exit 1
+          fi
+          if [[ ! "$url" =~ ^https://download\.deepseek\.com/ ]]; then
+            echo "::error::Unexpected download URL in the official feed: $url" >&2
+            exit 1
+          fi
+          if [[ ! "$url" =~ /deepseek-harness-${version}-linux-x86_64\.AppImage$ ]]; then
+            echo "::error::The feed asset does not match deepseek-harness-${version}-linux-x86_64.AppImage: $url" >&2
+            exit 1
+          fi
+          if [[ -z "$sha512" || "$sha512" == "null" ]]; then
+            echo "::error::The official feed does not contain a sha512 hash." >&2
             exit 1
           fi
 
           {
-            echo "tag=$tag"
             echo "version=$version"
-            echo "html_url=$html_url"
+            echo "url=$url"
+            echo "sha512=$sha512"
+            echo "size=$size"
             echo "current=$current"
             if [[ "$version" == "$current" ]]; then
               echo "update=false"
@@ -62,76 +81,51 @@ jobs:
           if [[ "$version" == "$current" ]]; then
             echo "Already packaging $current; nothing to do."
           else
-            echo "New upstream release: $current -> $version ($html_url)"
+            echo "New DeepSeek Harness release: $current -> $version"
           fi
 
-      - name: Resolve Linux artifacts and Nix hashes
+      - name: Download artifact and compute Nix hash
         if: steps.upstream.outputs.update == 'true'
-        id: assets
+        id: artifact
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.upstream.outputs.tag }}
+          URL: ${{ steps.upstream.outputs.url }}
+          SHA512: ${{ steps.upstream.outputs.sha512 }}
         run: |
           set -euo pipefail
+          name=$(basename "$URL")
 
-          release=$(gh api "repos/anywhere-labs/dsh-desktop/releases/tags/${TAG}")
+          # Downloads the AppImage once, returns its SRI hash, and seeds the Nix
+          # store so the following nix build does not download it again.
+          hash=$(nix store prefetch-file --json --hash-type sha512 "$URL" | jq -r '.hash')
 
-          select_asset() {
-            jq -r --arg pattern "$1" '.assets[].name | select(test($pattern))' <<<"$release" | head -n 1
-          }
-
-          x64_asset=$(select_asset '-(amd64|x86_64)\.deb$')
-          arm64_asset=$(select_asset '-(arm64|aarch64)\.deb$')
-
-          if [[ -z "$x64_asset" || -z "$arm64_asset" ]]; then
-            echo "::error::Release ${TAG} does not provide Linux .deb assets for both x86_64 and aarch64." >&2
+          expected="sha512-${SHA512}"
+          if [[ "$hash" != "$expected" ]]; then
+            echo "::error::Downloaded artifact hash ${hash} does not match the feed sha512 ${expected}." >&2
             exit 1
           fi
 
-          prefetch() {
-            local asset="$1" url
-            url=$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .browser_download_url' <<<"$release")
-            if [[ -z "$url" || "$url" == "null" ]]; then
-              echo "::error::Could not find a download URL for ${asset}" >&2
-              exit 1
-            fi
-            # Downloads the artifact, returns its SRI hash, and leaves it in the
-            # Nix store so the following nix build does not download it again.
-            nix store prefetch-file --json --hash-type sha256 "$url" | jq -r '.hash'
-          }
-
-          x64_hash=$(prefetch "$x64_asset")
-          arm64_hash=$(prefetch "$arm64_asset")
-
-          echo "x86_64-linux: ${x64_asset} (${x64_hash})"
-          echo "aarch64-linux: ${arm64_asset} (${arm64_hash})"
-
           {
-            echo "x64_asset=$x64_asset"
-            echo "x64_hash=$x64_hash"
-            echo "arm64_asset=$arm64_asset"
-            echo "arm64_hash=$arm64_hash"
+            echo "name=$name"
+            echo "hash=$hash"
           } >> "$GITHUB_OUTPUT"
+          echo "${name} ${hash}"
 
       - name: Update sources.json
         if: steps.upstream.outputs.update == 'true'
         env:
           VERSION: ${{ steps.upstream.outputs.version }}
-          X64_ASSET: ${{ steps.assets.outputs.x64_asset }}
-          X64_HASH: ${{ steps.assets.outputs.x64_hash }}
-          ARM64_ASSET: ${{ steps.assets.outputs.arm64_asset }}
-          ARM64_HASH: ${{ steps.assets.outputs.arm64_hash }}
+          URL: ${{ steps.upstream.outputs.url }}
+          NAME: ${{ steps.artifact.outputs.name }}
+          HASH: ${{ steps.artifact.outputs.hash }}
         run: |
           set -euo pipefail
           jq \
             --arg version "$VERSION" \
-            --arg x64Asset "$X64_ASSET" \
-            --arg x64Hash "$X64_HASH" \
-            --arg arm64Asset "$ARM64_ASSET" \
-            --arg arm64Hash "$ARM64_HASH" \
+            --arg name "$NAME" \
+            --arg url "$URL" \
+            --arg hash "$HASH" \
             '.version = $version
-             | .assets["x86_64-linux"] = { name: $x64Asset, hash: $x64Hash }
-             | .assets["aarch64-linux"] = { name: $arm64Asset, hash: $arm64Hash }' \
+             | .assets["x86_64-linux"] = { name: $name, url: $url, hash: $hash }' \
             sources.json > sources.json.tmp
           mv sources.json.tmp sources.json
           cat sources.json
@@ -140,7 +134,7 @@ jobs:
         if: steps.upstream.outputs.update == 'true'
         run: |
           set -euo pipefail
-          nix flake check --all-systems --no-build --print-build-logs
+          nix flake check --no-build --print-build-logs
           nix build --print-build-logs --no-link
           nix flake check --print-build-logs
 
@@ -149,36 +143,35 @@ jobs:
         env:
           OLD_VERSION: ${{ steps.upstream.outputs.current }}
           NEW_VERSION: ${{ steps.upstream.outputs.version }}
-          RELEASE_URL: ${{ steps.upstream.outputs.html_url }}
-          TAG: ${{ steps.upstream.outputs.tag }}
-          X64_ASSET: ${{ steps.assets.outputs.x64_asset }}
-          X64_HASH: ${{ steps.assets.outputs.x64_hash }}
-          ARM64_ASSET: ${{ steps.assets.outputs.arm64_asset }}
-          ARM64_HASH: ${{ steps.assets.outputs.arm64_hash }}
+          DOWNLOAD_URL: ${{ steps.upstream.outputs.url }}
+          FEED_URL: ${{ env.FEED_URL }}
+          SOURCE_URL: ${{ env.UPSTREAM_REPO }}
+          SIZE: ${{ steps.upstream.outputs.size }}
+          SHA512: ${{ steps.upstream.outputs.sha512 }}
         run: |
           set -euo pipefail
           mkdir -p .pr
           cat > .pr/body.md <<EOF
           ## Upstream release
 
-          - Upstream release: ${RELEASE_URL}
-          - Tag: \`${TAG}\`
+          - Project: ${SOURCE_URL}
+          - Release metadata feed: ${FEED_URL}
+          - Download: ${DOWNLOAD_URL}
           - Previous version: \`${OLD_VERSION}\`
           - New version: \`${NEW_VERSION}\`
 
-          ## Changed artifacts
+          ## Changed artifact
 
-          | System | Asset | SHA-256 (SRI) |
-          | --- | --- | --- |
-          | \`x86_64-linux\` | \`${X64_ASSET}\` | \`${X64_HASH}\` |
-          | \`aarch64-linux\` | \`${ARM64_ASSET}\` | \`${ARM64_HASH}\` |
+          | System | Artifact | Size | SHA-512 (SRI) |
+          | --- | --- | --- | --- |
+          | \`x86_64-linux\` | \`$(basename "$DOWNLOAD_URL")\` | ${SIZE} | \`sha512-${SHA512}\` |
 
           ## Verification
 
-          - \`nix flake check --all-systems --no-build\`: passed
+          - \`nix store prefetch-file\` hash matches the official feed sha512
+          - \`nix flake check --no-build\`: passed
           - \`nix build\` (x86_64-linux): passed
-          - \`nix flake check\` (x86_64-linux): passed
-          - \`aarch64-linux\` artifact hash verified with \`nix store prefetch-file\`
+          - \`nix flake check\`: passed
 
           This pull request was created automatically by \`.github/workflows/update.yml\`.
           EOF
@@ -193,6 +186,6 @@ jobs:
           branch: update/upstream-${{ steps.upstream.outputs.version }}
           delete-branch: true
           add-paths: sources.json
-          commit-message: "chore: update DSH Desktop to ${{ steps.upstream.outputs.version }}"
-          title: "chore: update DSH Desktop to ${{ steps.upstream.outputs.version }}"
+          commit-message: "chore: update DeepSeek Harness to ${{ steps.upstream.outputs.version }}"
+          title: "chore: update DeepSeek Harness to ${{ steps.upstream.outputs.version }}"
           body-path: .pr/body.md
