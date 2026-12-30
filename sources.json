@@ -1,10 +1,10 @@
 {
-  "version": "0.4.0-rc.1",
+  "version": "0.4.0-rc.2",
   "assets": {
     "x86_64-linux": {
-      "name": "deepseek-harness-0.4.0-rc.1-linux-x86_64.AppImage",
-      "url": "https://download.deepseek.com/dsh-desk/bin/linux-x64/stable/deepseek-harness-0.4.0-rc.1-linux-x86_64.AppImage",
-      "hash": "sha512-7BcWrjtTgy/7sFIH6kcutrZfblB0/1Vgp1oWatJLyK49BmOQwqYa0rY/6iZCNTRdSvqupONTTvm+dqVx7sIExg=="
+      "name": "deepseek-harness-0.4.0-rc.2-linux-x86_64.AppImage",
+      "url": "https://download.deepseek.com/dsh-desk/bin/linux-x64/stable/deepseek-harness-0.4.0-rc.2-linux-x86_64.AppImage",
+      "hash": "sha512-F5flwYC15FCMQ5JKpwC0rIMDas52Au9C+iBeHpuIO+fmNIvM4T8dxxYmsdwJcmSxhuhbRaXczb/ZQcXKES6JZw=="
     }
   }
 }
